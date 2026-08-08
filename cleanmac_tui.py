@@ -68,6 +68,29 @@ def human_precise(size: int) -> str:
     return "0 B"
 
 
+def setup_colors() -> None:
+    if not curses.has_colors():
+        return
+    curses.start_color()
+    try:
+        curses.use_default_colors()
+    except curses.error:
+        pass
+    colors = [
+        (1, curses.COLOR_CYAN, -1),
+        (2, curses.COLOR_MAGENTA, -1),
+        (3, curses.COLOR_GREEN, -1),
+        (4, curses.COLOR_YELLOW, -1),
+        (5, curses.COLOR_RED, -1),
+        (6, curses.COLOR_BLUE, -1),
+    ]
+    for pair, foreground, background in colors:
+        try:
+            curses.init_pair(pair, foreground, background)
+        except curses.error:
+            pass
+
+
 def run(command: list[str], timeout: int = 120) -> tuple[bool, str]:
     try:
         result = subprocess.run(command, text=True, capture_output=True, timeout=timeout)
@@ -285,10 +308,17 @@ def draw(stdscr: "curses._CursesWindow", entries: list[Entry], cursor: int, mess
     stdscr.erase()
     height, width = stdscr.getmaxyx()
     free = shutil.disk_usage("/").free
-    stdscr.addnstr(0, 0, f"CleanMac TUI  •  free: {human(free)}", width - 1, curses.A_BOLD)
-    stdscr.addnstr(1, 0, "SPACE select  A all safe  C clean selected  R rescan  Q quit", width - 1, curses.A_DIM)
+    title_attr = curses.color_pair(1) | curses.A_BOLD
+    cat_attr = curses.color_pair(2) | curses.A_BOLD
+    stdscr.addnstr(0, 0, f"CleanMac TUI  ::  free {human(free)}", width - 1, title_attr)
+    stdscr.addnstr(1, 0, "[space] select  [a] all safe  [c] clean  [r] rescan  [q] quit", width - 1, curses.color_pair(6) | curses.A_BOLD)
     if message:
-        stdscr.addnstr(2, 0, message, width - 1, curses.A_BOLD)
+        stdscr.addnstr(2, 0, message, width - 1, curses.color_pair(3) | curses.A_BOLD)
+    mood = "purrfect" if free >= 20 * 1024**3 else "the cat sees a tight disk"
+    cat_x = max(0, width - 16)
+    for row, art in enumerate((" /\\_/\\", "( o.o )", " > ^ <")):
+        if row < height:
+            stdscr.addnstr(row, cat_x, art, max(0, width - cat_x - 1), cat_attr)
     start = 4
     visible = max(1, height - start - 1)
     offset = max(0, min(cursor - visible + 1, max(0, len(entries) - visible)))
@@ -298,10 +328,18 @@ def draw(stdscr: "curses._CursesWindow", entries: list[Entry], cursor: int, mess
         size = human(entry.size) if entry.size else "action"
         suffix = "SAFE" if entry.safe else "INFO"
         line = f"[{marker}] {size:>10}  {entry.label}  ({suffix})"
-        attr = curses.A_REVERSE if index == cursor else curses.A_NORMAL
+        if index == cursor:
+            attr = curses.A_REVERSE | curses.color_pair(6)
+        elif entry.safe:
+            attr = curses.color_pair(3)
+        else:
+            attr = curses.color_pair(4)
         stdscr.addnstr(start + row, 0, line, width - 1, attr)
     if len(entries) > visible:
-        stdscr.addnstr(height - 1, 0, f"Showing {offset + 1}-{min(offset + visible, len(entries))}/{len(entries)} entries.", width - 1, curses.A_DIM)
+        footer = f"Showing {offset + 1}-{min(offset + visible, len(entries))}/{len(entries)}  •  {mood}"
+        stdscr.addnstr(height - 1, 0, footer, width - 1, curses.color_pair(2) | curses.A_DIM)
+    elif height > 0:
+        stdscr.addnstr(height - 1, 0, f"{len(entries)} candidates  •  {mood}", width - 1, curses.color_pair(2) | curses.A_DIM)
     stdscr.refresh()
 
 
@@ -311,6 +349,7 @@ def tui() -> int:
     def loop(stdscr: "curses._CursesWindow") -> int:
         curses.curs_set(0)
         stdscr.keypad(True)
+        setup_colors()
         while True:
             entries = state["entries"]
             draw(stdscr, entries, state["cursor"], state["message"])
